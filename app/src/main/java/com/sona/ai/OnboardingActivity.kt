@@ -24,6 +24,7 @@ import androidx.core.content.ContextCompat
 class OnboardingActivity : AppCompatActivity() {
 
     private lateinit var rootContainer: LinearLayout
+    private lateinit var voice: SonaVoice
     private var step = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,6 +35,8 @@ class OnboardingActivity : AppCompatActivity() {
             startMainAndService()
             return
         }
+
+        voice = SonaVoice(this)
 
         rootContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -80,6 +83,9 @@ class OnboardingActivity : AppCompatActivity() {
         rootContainer.addView(spacer)
 
         val orb = SonaOrbView(this)
+        orb.setOnClickListener {
+            voice.speak("Namaste Satyam! Main Sona hoon, tumhari apni AI. Tum jo kahoge, main yaad rakhungi.")
+        }
         rootContainer.addView(orb, LinearLayout.LayoutParams(520, 520))
 
         val title = TextView(this).apply {
@@ -104,6 +110,10 @@ class OnboardingActivity : AppCompatActivity() {
             showStep(1)
         }
         rootContainer.addView(startBtn)
+
+        rootContainer.postDelayed({
+            voice.speak("Namaste! Main Sona hoon, tumhari AI dost. Mujhe start karne ke liye neeche button dabao.")
+        }, 700)
     }
 
     private fun showApiKeyStep() {
@@ -133,7 +143,7 @@ class OnboardingActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             background = cardBg(Color.rgb(22, 30, 48), 28f)
             setPadding(28, 28, 28, 28)
-            setText(ApiRouter.getKey(this@OnboardingActivity, "gemini_key"))
+            setText(ApiRouter.getKey(this@OnboardingActivity, ApiRouter.KEY_GEMINI))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -163,8 +173,10 @@ class OnboardingActivity : AppCompatActivity() {
                 ApiRouter.saveKeys(
                     this,
                     key,
-                    ApiRouter.getKey(this, "groq_key"),
-                    ApiRouter.getKey(this, "openrouter_key")
+                    ApiRouter.getKey(this, ApiRouter.KEY_CLAUDE),
+                    ApiRouter.getKey(this, ApiRouter.KEY_GROQ),
+                    ApiRouter.getKey(this, ApiRouter.KEY_OPENROUTER),
+                    ApiRouter.getKey(this, ApiRouter.KEY_ELEVENLABS)
                 )
             }
             showStep(2)
@@ -356,5 +368,10 @@ class OnboardingActivity : AppCompatActivity() {
             setColor(color)
             cornerRadius = radius
         }
+    }
+
+    override fun onDestroy() {
+        if (::voice.isInitialized) voice.shutdown()
+        super.onDestroy()
     }
 }
