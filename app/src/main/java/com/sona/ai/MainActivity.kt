@@ -1,4 +1,3 @@
-
 package com.sona.ai
 
 import android.Manifest
@@ -6,29 +5,40 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.view.Gravity
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
+    private lateinit var drawerLayout: DrawerLayout
     private lateinit var memoryDb: MemoryDb
     private lateinit var voice: SonaVoice
     private lateinit var orbView: SonaOrbView
     private lateinit var statusText: TextView
     private lateinit var replyText: TextView
+    private lateinit var brainCardValue: TextView
+    private lateinit var moodCardValue: TextView
     private var ultronMode = false
     private val REQ_VOICE = 2001
 
@@ -50,23 +60,6 @@ class MainActivity : AppCompatActivity() {
             ActivityCompat.requestPermissions(this, perms.toTypedArray(), 1001)
         }
 
-        orbView = SonaOrbView(this)
-        statusText = TextView(this).apply {
-            text = "SONA AI v4.0 • READY (${memoryDb.getRecentFacts().size} Memories)"
-            setTextColor(Color.rgb(255, 90, 120))
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setPadding(0, 16, 0, 8)
-        }
-
-        replyText = TextView(this).apply {
-            text = "Hey, main Sona hu. Kaho, aaj kaise yaad kiya?"
-            setTextColor(Color.rgb(230, 230, 240))
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setPadding(24, 16, 24, 16)
-        }
-
         voice = SonaVoice(
             this,
             onStartSpeaking = { runOnUiThread { orbView.setOrbState(SonaOrbView.State.SPEAKING) } },
@@ -78,46 +71,254 @@ class MainActivity : AppCompatActivity() {
             "sona_auto_talk", ExistingPeriodicWorkPolicy.KEEP, work
         )
 
-        val root = LinearLayout(this).apply {
+        drawerLayout = DrawerLayout(this)
+
+        val mainScreen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(8, 8, 12))
-            setPadding(28, 48, 28, 32)
+            setBackgroundColor(Color.rgb(236, 241, 245))
+            setPadding(32, 36, 32, 24)
         }
 
-        val header = TextView(this).apply {
-            text = "SONA"
-            setTextColor(Color.WHITE)
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(4, 4, 4, 20)
+        }
+
+        val menuBtn = TextView(this).apply {
+            text = "☰"
             textSize = 24f
-            letterSpacing = 0.25f
-            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(40, 50, 60))
+            setPadding(8, 8, 24, 8)
+            setOnClickListener { drawerLayout.openDrawer(Gravity.START) }
         }
 
-        val creatorText = TextView(this).apply {
+        val titleText = TextView(this).apply {
+            text = "Sona"
+            textSize = 24f
+            setTextColor(Color.rgb(28, 38, 48))
+            paint.isFakeBoldText = true
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val bellBtn = TextView(this).apply {
+            text = "🔔"
+            textSize = 18f
+            setPadding(16, 8, 8, 8)
+            setOnClickListener {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Sona ready hai! ${memoryDb.getRecentFacts().size} yaadein saved hain.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        topBar.addView(menuBtn)
+        topBar.addView(titleText)
+        topBar.addView(bellBtn)
+        mainScreen.addView(topBar)
+
+        val creatorBanner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBg(Color.rgb(225, 236, 244), 36f)
+            setPadding(28, 22, 28, 22)
+        }
+
+        val creatorTitle = TextView(this).apply {
             text = "Created by Satyam Srivastava ji"
-            setTextColor(Color.rgb(160, 160, 180))
+            textSize = 13.5f
+            setTextColor(Color.rgb(30, 45, 60))
+            paint.isFakeBoldText = true
+        }
+
+        statusText = TextView(this).apply {
+            text = "Sona AI • ${memoryDb.getRecentFacts().size} Memories Saved"
             textSize = 11f
+            setTextColor(Color.rgb(95, 110, 125))
+        }
+
+        creatorBanner.addView(creatorTitle)
+        creatorBanner.addView(statusText)
+        mainScreen.addView(creatorBanner)
+
+        val greetingRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(4, 28, 4, 8)
+        }
+
+        val greetingLeft = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val greet = when {
+            hour < 12 -> "Good morning,"
+            hour < 17 -> "Good afternoon,"
+            else -> "Good evening,"
+        }
+
+        greetingLeft.addView(TextView(this).apply {
+            text = greet
+            textSize = 20f
+            setTextColor(Color.rgb(60, 72, 84))
+        })
+
+        greetingLeft.addView(TextView(this).apply {
+            text = "satyam"
+            textSize = 28f
+            setTextColor(Color.rgb(25, 35, 45))
+            paint.isFakeBoldText = true
+        })
+
+        val modeBadge = TextView(this).apply {
+            text = "⚡ Sona"
+            textSize = 12.5f
+            setTextColor(Color.rgb(40, 50, 60))
+            background = cardBg(Color.WHITE, 28f)
+            setPadding(24, 14, 24, 14)
+            setOnClickListener {
+                ultronMode = !ultronMode
+                text = if (ultronMode) "⚡ Ultron" else "⚡ Sona"
+                statusText.text = if (ultronMode) "Ultron Task Agent Active" else "Sona Companion Active"
+                Toast.makeText(
+                    this@MainActivity,
+                    if (ultronMode) "Ultron Mode ON" else "Sona Mode ON",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        greetingRow.addView(greetingLeft)
+        greetingRow.addView(modeBadge)
+        mainScreen.addView(greetingRow)
+
+        orbView = SonaOrbView(this)
+        val orbContainer = LinearLayout(this).apply {
             gravity = Gravity.CENTER
-            setPadding(0, 2, 0, 8)
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        orbContainer.addView(orbView, LinearLayout.LayoutParams(520, 520))
+
+        replyText = TextView(this).apply {
+            text = "Hey, main Sona hu. Kaho, aaj kaise yaad kiya?"
+            textSize = 13.5f
+            setTextColor(Color.rgb(55, 65, 78))
+            gravity = Gravity.CENTER
+            setPadding(16, 4, 16, 12)
+            maxLines = 3
+        }
+        orbContainer.addView(replyText)
+        mainScreen.addView(orbContainer)
+
+        val pillsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 8, 0, 16)
+        }
+
+        fun makePill(label: String, prompt: String): TextView {
+            return TextView(this).apply {
+                text = label
+                textSize = 13f
+                setTextColor(Color.rgb(35, 45, 58))
+                gravity = Gravity.CENTER
+                background = cardBg(Color.WHITE, 40f)
+                setPadding(16, 20, 16, 20)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(8, 0, 8, 0)
+                }
+                setOnClickListener { handleUserMessage(prompt) }
+            }
+        }
+
+        pillsRow.addView(makePill("♪ Gaane", "Koi achha gaana suggest karo"))
+        pillsRow.addView(makePill("📖 Padhai", "Aaj padhai ka short plan batao"))
+        pillsRow.addView(makePill("✎ Journal", "Aaj ka din kaisa raha note karo"))
+        mainScreen.addView(pillsRow)
+
+        val cardsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, 18)
+        }
+
+        fun makeInfoCard(title: String, valueView: TextView, sub: String): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = cardBg(Color.rgb(245, 248, 250), 34f)
+                setPadding(22, 18, 22, 18)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(8, 0, 8, 0)
+                }
+                addView(TextView(this@MainActivity).apply {
+                    text = title
+                    textSize = 11f
+                    setTextColor(Color.rgb(110, 125, 140))
+                })
+                addView(valueView)
+                addView(TextView(this@MainActivity).apply {
+                    text = sub
+                    textSize = 10.5f
+                    setTextColor(Color.rgb(100, 115, 130))
+                })
+            }
+        }
+
+        brainCardValue = TextView(this).apply {
+            text = "Auto"
+            textSize = 18f
+            setTextColor(Color.rgb(25, 35, 45))
+            paint.isFakeBoldText = true
+            setPadding(0, 4, 0, 2)
+        }
+
+        val dayNum = SimpleDateFormat("dd", Locale.getDefault()).format(Date())
+        val dayStr = SimpleDateFormat("EEE, MMM", Locale.getDefault()).format(Date())
+        val dateVal = TextView(this).apply {
+            text = dayNum
+            textSize = 18f
+            setTextColor(Color.rgb(25, 35, 45))
+            paint.isFakeBoldText = true
+            setPadding(0, 4, 0, 2)
+        }
+
+        moodCardValue = TextView(this).apply {
+            text = "Badiya"
+            textSize = 17f
+            setTextColor(Color.rgb(25, 35, 45))
+            paint.isFakeBoldText = true
+            setPadding(0, 4, 0, 2)
+        }
+
+        cardsRow.addView(makeInfoCard("• Brain", brainCardValue, "Online/Offline"))
+        cardsRow.addView(makeInfoCard("□ Aaj", dateVal, dayStr))
+        cardsRow.addView(makeInfoCard("♥ Mood", moodCardValue, "Sab badhiya"))
+        mainScreen.addView(cardsRow)
+
+        val inputBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardBg(Color.WHITE, 46f)
+            setPadding(28, 8, 16, 8)
         }
 
         val input = EditText(this).apply {
-            hint = "Sona se kuch kaho..."
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(22, 22, 30))
-            setPadding(24, 20, 24, 20)
+            hint = "Sona se kuch bhi poochho..."
+            setHintTextColor(Color.rgb(140, 150, 160))
+            setTextColor(Color.rgb(25, 35, 45))
+            background = null
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, 16, 0, 0)
-        }
-
-        val sendBtn = Button(this).apply {
-            text = "Send"
-            setBackgroundColor(Color.rgb(220, 20, 60))
-            setTextColor(Color.WHITE)
+        val sendBtn = TextView(this).apply {
+            text = ">"
+            textSize = 20f
+            setTextColor(Color.rgb(30, 40, 50))
+            paint.isFakeBoldText = true
+            setPadding(24, 14, 24, 14)
             setOnClickListener {
                 val msg = input.text.toString().trim()
                 if (msg.isNotEmpty()) {
@@ -127,57 +328,148 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val micBtn = Button(this).apply {
-            text = "Mic"
-            setBackgroundColor(Color.rgb(55, 25, 45))
-            setTextColor(Color.WHITE)
-            setOnClickListener { startVoiceInput() }
+        inputBar.addView(input)
+        inputBar.addView(sendBtn)
+        mainScreen.addView(inputBar)
+
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(8, 20, 8, 4)
         }
 
-        val modeBtn = Button(this).apply {
-            text = "Sona"
-            setBackgroundColor(Color.rgb(35, 35, 48))
-            setTextColor(Color.WHITE)
-            setOnClickListener {
-                ultronMode = !ultronMode
-                text = if (ultronMode) "Ultron" else "Sona"
-                statusText.text = if (ultronMode) "ULTRON TASK AGENT ACTIVE" else "SONA COMPANION ACTIVE"
+        fun navItem(label: String, active: Boolean = false, onClick: () -> Unit): TextView {
+            return TextView(this).apply {
+                text = label
+                textSize = 11.5f
+                gravity = Gravity.CENTER
+                setTextColor(if (active) Color.rgb(20, 70, 115) else Color.rgb(80, 95, 110))
+                if (active) {
+                    background = cardBg(Color.rgb(135, 205, 245), 32f)
+                }
+                setPadding(12, 16, 12, 16)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { onClick() }
             }
         }
 
-        val memBtn = Button(this).apply {
-            text = "Mem"
-            setBackgroundColor(Color.rgb(28, 28, 40))
-            setTextColor(Color.WHITE)
-            setOnClickListener { showMemoryDialog() }
+        val micCenterBtn = TextView(this).apply {
+            text = "🎤"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            background = cardBg(Color.rgb(120, 200, 240), 100f)
+            layoutParams = LinearLayout.LayoutParams(120, 120).apply {
+                setMargins(12, 0, 12, 0)
+            }
+            setOnClickListener { startVoiceInput() }
         }
 
-        val keysBtn = Button(this).apply {
-            text = "Keys"
-            setBackgroundColor(Color.rgb(28, 48, 40))
-            setTextColor(Color.WHITE)
-            setOnClickListener { showApiKeysDialog() }
+        bottomBar.addView(navItem("Home", true) {})
+        bottomBar.addView(navItem("Mode") {
+            ultronMode = !ultronMode
+            modeBadge.text = if (ultronMode) "⚡ Ultron" else "⚡ Sona"
+            statusText.text = if (ultronMode) "Ultron Task Agent Active" else "Sona Companion Active"
+        })
+        bottomBar.addView(micCenterBtn)
+        bottomBar.addView(navItem("Yaadein") { showMemoryDialog() })
+        bottomBar.addView(navItem("Menu") { drawerLayout.openDrawer(Gravity.START) })
+        mainScreen.addView(bottomBar)
+
+        val drawerScroll = ScrollView(this).apply {
+            setBackgroundColor(Color.rgb(240, 244, 248))
+            layoutParams = DrawerLayout.LayoutParams(720, DrawerLayout.LayoutParams.MATCH_PARENT, Gravity.START)
+        }
+        val drawerMenu = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(36, 64, 36, 40)
         }
 
-        btnRow.addView(modeBtn)
-        btnRow.addView(micBtn)
-        btnRow.addView(memBtn)
-        btnRow.addView(keysBtn)
-        btnRow.addView(sendBtn)
+        drawerMenu.addView(TextView(this).apply {
+            text = "Sona"
+            textSize = 22f
+            setTextColor(Color.rgb(25, 35, 45))
+            paint.isFakeBoldText = true
+        })
+        drawerMenu.addView(TextView(this).apply {
+            text = "Created by Satyam Srivastava ji"
+            textSize = 12f
+            setTextColor(Color.rgb(100, 115, 130))
+            setPadding(0, 4, 0, 28)
+        })
 
-        root.addView(header)
-        root.addView(creatorText)
-        root.addView(statusText)
-        root.addView(orbView, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-        root.addView(replyText)
-        root.addView(input)
-        root.addView(btnRow)
+        fun addDrawerItem(label: String, action: () -> Unit) {
+            val tv = TextView(this).apply {
+                text = label
+                textSize = 14.5f
+                setTextColor(Color.rgb(35, 45, 55))
+                background = cardBg(Color.WHITE, 28f)
+                setPadding(28, 24, 28, 24)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { setMargins(0, 8, 0, 8) }
+                setOnClickListener {
+                    drawerLayout.closeDrawer(Gravity.START)
+                    action()
+                }
+            }
+            drawerMenu.addView(tv)
+        }
 
-        setContentView(root)
+        fun addSectionTitle(title: String) {
+            drawerMenu.addView(TextView(this).apply {
+                text = title
+                textSize = 11f
+                setTextColor(Color.rgb(120, 135, 150))
+                setPadding(12, 24, 0, 8)
+            })
+        }
+
+        addSectionTitle("HOME")
+        addDrawerItem("🏠  Home") {}
+        addDrawerItem("🔑  API Keys (Safe Storage)") { showApiKeysDialog() }
+        addDrawerItem("🧠  Sona Memory Vault") { showMemoryDialog() }
+        addDrawerItem("🔊  Voice: Sona / Ultron / Jarvis") { showVoiceDialog() }
+
+        addSectionTitle("KAAM-KAAJ")
+        addDrawerItem("🌐  Browser") {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+        }
+        addDrawerItem("♿  Accessibility") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        addDrawerItem("⚙  Settings") {
+            startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+        addDrawerItem("⚡  Switch Sona / Ultron") {
+            ultronMode = !ultronMode
+            modeBadge.text = if (ultronMode) "⚡ Ultron" else "⚡ Sona"
+            statusText.text = if (ultronMode) "Ultron Task Agent Active" else "Sona Companion Active"
+        }
+
+        addSectionTitle("AUR")
+        addDrawerItem("ℹ  About Sona") {
+            AlertDialog.Builder(this)
+                .setTitle("Sona AI")
+                .setMessage("Created by Satyam Srivastava ji\n\nHybrid Online (Gemini Auto) + Offline Memory AI Assistant.")
+                .setPositiveButton("OK", null)
+                .show()
+        }
+
+        drawerScroll.addView(drawerMenu)
+        drawerLayout.addView(mainScreen)
+        drawerLayout.addView(drawerScroll)
+
+        setContentView(drawerLayout)
         Toast.makeText(this, "Created by Satyam Srivastava ji", Toast.LENGTH_SHORT).show()
         voice.speak("Hey, main Sona hu. Kaho, aaj kaise yaad kiya?")
+    }
+
+    private fun cardBg(color: Int, radius: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius
+        }
     }
 
     private fun startVoiceInput() {
@@ -216,7 +508,7 @@ class MainActivity : AppCompatActivity() {
         if (taskResult != null) {
             memoryDb.saveFact(msg)
             replyText.text = taskResult
-            statusText.text = "TASK DONE • ${memoryDb.getRecentFacts().size} Memories"
+            statusText.text = "Task Done • ${memoryDb.getRecentFacts().size} Memories"
             voice.speak(taskResult)
             return
         }
@@ -228,7 +520,7 @@ class MainActivity : AppCompatActivity() {
             "Tum Sona ho, ek friendly aur supportive AI companion. Hamesha casual Hinglish mein short aur natural jawab dena."
         }
 
-        statusText.text = "SONA • SOCH RAHI HAI..."
+        statusText.text = "Sona soch rahi hai..."
 
         Thread {
             val aiResult = ApiRouter.askBrain(this, msg, systemPrompt, recentMemories)
@@ -240,9 +532,10 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     memoryDb.saveFact(msg)
                     val offlineReply = findOfflineReply(msg, recentMemories)
-                    Pair(offlineReply, "Offline Memory")
+                    Pair(offlineReply, "Offline")
                 }
 
+                brainCardValue.text = if (source.contains("Gemini")) "Gemini" else source.take(8)
                 replyText.text = reply
                 statusText.text = "$source • ${memoryDb.getRecentFacts().size} Memories"
                 voice.speak(reply)
@@ -252,13 +545,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun findOfflineReply(msg: String, memories: List<String>): String {
         val lower = msg.lowercase()
-
         val match = memories.firstOrNull {
             it.contains(" | A: ") && it.lowercase().contains(lower.take(12))
         }
-        if (match != null) {
-            return match.substringAfter(" | A: ").trim()
-        }
+        if (match != null) return match.substringAfter(" | A: ").trim()
 
         if (ultronMode) {
             return "Offline mode mein hu. Task save kar liya: $msg. YouTube, WhatsApp, Instagram, Settings ya Alarm kholne ke liye seedha bolo."
@@ -267,9 +557,9 @@ class MainActivity : AppCompatActivity() {
         return when {
             lower.contains("love") || lower.contains("pyar") -> "Aww, mujhe bhi tumse baat karke bahut achha lagta hai jaan."
             lower.contains("miss") || lower.contains("yaad") -> "Main to hamesha tumhare paas hi hu, jab mann kare bula lena."
-            lower.contains("good morning") -> "Good morning jaan! Aaj ka din tumhara super productive ho."
-            lower.contains("good night") -> "Good night sweetheart, aaram se sona. Kal phir baat karenge."
-            else -> "Hmm jaan, abhi offline hu par ye baat yaad rakhungi: $msg"
+            lower.contains("good morning") -> "Good morning! Aaj ka din tumhara super productive ho."
+            lower.contains("good night") -> "Good night, aaram se sona. Kal phir baat karenge."
+            else -> "Hmm, abhi offline hu par ye baat yaad rakhungi: $msg"
         }
     }
 
@@ -283,8 +573,26 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("OK", null)
             .setNegativeButton("Clear All") { _, _ ->
                 memoryDb.clearAll()
-                statusText.text = "SONA • 0 Memories Saved"
+                statusText.text = "Sona AI • 0 Memories Saved"
             }
+            .show()
+    }
+
+    private fun showVoiceDialog() {
+        val profiles = SonaVoice.VoiceProfile.values()
+        val names = profiles.map { it.label }.toTypedArray()
+        val currentIdx = profiles.indexOf(voice.currentProfile).coerceAtLeast(0)
+
+        AlertDialog.Builder(this)
+            .setTitle("Voice Chuno (Free Unlimited)")
+            .setSingleChoiceItems(names, currentIdx) { dialog, which ->
+                val selected = profiles[which]
+                voice.setVoiceProfile(selected)
+                Toast.makeText(this, "${selected.label} activate ho gayi!", Toast.LENGTH_SHORT).show()
+                voice.speak("Hey, main ${selected.label.substringBefore(" ")} hu. Ab main aise hi baat karungi.")
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -321,7 +629,8 @@ class MainActivity : AppCompatActivity() {
                     groqInput.text.toString(),
                     openRouterInput.text.toString()
                 )
-                statusText.text = "API KEYS SAVED LOCALLY"
+                statusText.text = "API Keys Saved Locally"
+                Toast.makeText(this, "Keys safely phone mein save ho gayi!", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
             .show()
