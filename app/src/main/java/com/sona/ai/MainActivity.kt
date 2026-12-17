@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -40,6 +42,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var brainCardValue: TextView
     private lateinit var moodCardValue: TextView
     private var ultronMode = false
+    private var activeAgent: AgentHub.Agent = AgentHub.allAgents.first()
     private val REQ_VOICE = 2001
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,20 +128,18 @@ class MainActivity : AppCompatActivity() {
             setPadding(28, 22, 28, 22)
         }
 
-        val creatorTitle = TextView(this).apply {
+        creatorBanner.addView(TextView(this).apply {
             text = "Created by Satyam Srivastava ji"
             textSize = 13.5f
             setTextColor(Color.rgb(30, 45, 60))
             paint.isFakeBoldText = true
-        }
+        })
 
         statusText = TextView(this).apply {
-            text = "Sona AI • ${memoryDb.getRecentFacts().size} Memories Saved"
+            text = "Agent: ${activeAgent.name} • ${memoryDb.getRecentFacts().size} Memories"
             textSize = 11f
             setTextColor(Color.rgb(95, 110, 125))
         }
-
-        creatorBanner.addView(creatorTitle)
         creatorBanner.addView(statusText)
         mainScreen.addView(creatorBanner)
 
@@ -182,7 +183,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 ultronMode = !ultronMode
                 text = if (ultronMode) "⚡ Ultron" else "⚡ Sona"
-                statusText.text = if (ultronMode) "Ultron Task Agent Active" else "Sona Companion Active"
+                statusText.text = if (ultronMode) "Ultron Task Agent Active" else "Agent: ${activeAgent.name}"
                 Toast.makeText(
                     this@MainActivity,
                     if (ultronMode) "Ultron Mode ON" else "Sona Mode ON",
@@ -209,7 +210,7 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.rgb(55, 65, 78))
             gravity = Gravity.CENTER
             setPadding(16, 4, 16, 12)
-            maxLines = 3
+            maxLines = 4
         }
         orbContainer.addView(replyText)
         mainScreen.addView(orbContainer)
@@ -365,11 +366,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         bottomBar.addView(navItem("Home", true) {})
-        bottomBar.addView(navItem("Mode") {
-            ultronMode = !ultronMode
-            modeBadge.text = if (ultronMode) "⚡ Ultron" else "⚡ Sona"
-            statusText.text = if (ultronMode) "Ultron Task Agent Active" else "Sona Companion Active"
-        })
+        bottomBar.addView(navItem("Agents") { showAgentsDialog() })
         bottomBar.addView(micCenterBtn)
         bottomBar.addView(navItem("Yaadein") { showMemoryDialog() })
         bottomBar.addView(navItem("Menu") { drawerLayout.openDrawer(Gravity.START) })
@@ -427,6 +424,7 @@ class MainActivity : AppCompatActivity() {
 
         addSectionTitle("HOME")
         addDrawerItem("🏠  Home") {}
+        addDrawerItem("🤖  145+ AI Agents") { showAgentsDialog() }
         addDrawerItem("🔑  API Keys (Safe Storage)") { showApiKeysDialog() }
         addDrawerItem("🧠  Sona Memory Vault") { showMemoryDialog() }
         addDrawerItem("🔊  Voice: Sona / Ultron / Jarvis") { showVoiceDialog() }
@@ -444,14 +442,14 @@ class MainActivity : AppCompatActivity() {
         addDrawerItem("⚡  Switch Sona / Ultron") {
             ultronMode = !ultronMode
             modeBadge.text = if (ultronMode) "⚡ Ultron" else "⚡ Sona"
-            statusText.text = if (ultronMode) "Ultron Task Agent Active" else "Sona Companion Active"
+            statusText.text = if (ultronMode) "Ultron Task Agent Active" else "Agent: ${activeAgent.name}"
         }
 
         addSectionTitle("AUR")
         addDrawerItem("ℹ  About Sona") {
             AlertDialog.Builder(this)
                 .setTitle("Sona AI")
-                .setMessage("Created by Satyam Srivastava ji\n\nHybrid Online (Gemini Auto) + Offline Memory AI Assistant.")
+                .setMessage("Created by Satyam Srivastava ji\n\nHybrid Online (Gemini/Claude/Groq/OpenRouter Auto) + Offline Memory + 145+ AI Agents.")
                 .setPositiveButton("OK", null)
                 .show()
         }
@@ -477,7 +475,7 @@ class MainActivity : AppCompatActivity() {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo jaan, Sona sun rahi hai...")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Bolo, Sona sun rahi hai...")
         }
         try {
             startActivityForResult(intent, REQ_VOICE)
@@ -517,7 +515,7 @@ class MainActivity : AppCompatActivity() {
         val systemPrompt = if (ultronMode) {
             "Tum Ultron ho, ek smart task & automation AI agent. Hamesha short, clear aur helpful Hinglish mein jawab dena."
         } else {
-            "Tum Sona ho, ek friendly aur supportive AI companion. Hamesha casual Hinglish mein short aur natural jawab dena."
+            activeAgent.prompt
         }
 
         statusText.text = "Sona soch rahi hai..."
@@ -527,7 +525,9 @@ class MainActivity : AppCompatActivity() {
 
             runOnUiThread {
                 val (reply, source) = if (aiResult != null) {
-                    memoryDb.saveFact("Q: $msg | A: ${aiResult.first}")
+                    if (aiResult.second != "API Error") {
+                        memoryDb.saveFact("Q: $msg | A: ${aiResult.first}")
+                    }
                     Pair(aiResult.first, aiResult.second)
                 } else {
                     memoryDb.saveFact(msg)
@@ -535,10 +535,18 @@ class MainActivity : AppCompatActivity() {
                     Pair(offlineReply, "Offline")
                 }
 
-                brainCardValue.text = if (source.contains("Gemini")) "Gemini" else source.take(8)
+                brainCardValue.text = when {
+                    source.contains("Gemini") -> "Gemini"
+                    source.contains("Groq") -> "Groq"
+                    source.contains("Claude") -> "Claude"
+                    source.contains("OpenRouter") -> "OpenRtr"
+                    else -> source.take(8)
+                }
                 replyText.text = reply
                 statusText.text = "$source • ${memoryDb.getRecentFacts().size} Memories"
-                voice.speak(reply)
+                if (source != "API Error") {
+                    voice.speak(reply)
+                }
             }
         }.start()
     }
@@ -555,7 +563,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         return when {
-            lower.contains("love") || lower.contains("pyar") -> "Aww, mujhe bhi tumse baat karke bahut achha lagta hai jaan."
+            lower.contains("love") || lower.contains("pyar") -> "Aww, mujhe bhi tumse baat karke bahut achha lagta hai."
             lower.contains("miss") || lower.contains("yaad") -> "Main to hamesha tumhare paas hi hu, jab mann kare bula lena."
             lower.contains("good morning") -> "Good morning! Aaj ka din tumhara super productive ho."
             lower.contains("good night") -> "Good night, aaram se sona. Kal phir baat karenge."
@@ -576,6 +584,67 @@ class MainActivity : AppCompatActivity() {
                 statusText.text = "Sona AI • 0 Memories Saved"
             }
             .show()
+    }
+
+    private fun showAgentsDialog() {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(36, 20, 36, 12)
+        }
+
+        val searchInput = EditText(this).apply {
+            hint = "Agent dhundho (e.g. UPSC, Gym, Coding)..."
+        }
+        layout.addView(searchInput)
+
+        val scroll = ScrollView(this)
+        val listLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        scroll.addView(listLayout)
+        layout.addView(scroll, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 900
+        ))
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("145+ AI Agents")
+            .setView(layout)
+            .setNegativeButton("Close", null)
+            .create()
+
+        fun renderList(query: String) {
+            listLayout.removeAllViews()
+            AgentHub.search(query).forEach { agent ->
+                val item = TextView(this).apply {
+                    text = "${agent.name}\n${agent.category}"
+                    textSize = 13.5f
+                    setPadding(20, 18, 20, 18)
+                    setTextColor(
+                        if (agent.id == activeAgent.id) Color.rgb(20, 100, 180)
+                        else Color.rgb(35, 45, 55)
+                    )
+                    setOnClickListener {
+                        activeAgent = agent
+                        ultronMode = false
+                        statusText.text = "Agent: ${agent.name}"
+                        Toast.makeText(this@MainActivity, "${agent.name} active!", Toast.LENGTH_SHORT).show()
+                        dialog.dismiss()
+                    }
+                }
+                listLayout.addView(item)
+            }
+        }
+
+        renderList("")
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                renderList(s?.toString() ?: "")
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+
+        dialog.show()
     }
 
     private fun showVoiceDialog() {
@@ -603,34 +672,46 @@ class MainActivity : AppCompatActivity() {
         }
 
         val geminiInput = EditText(this).apply {
-            hint = "Gemini API Key"
-            setText(ApiRouter.getKey(this@MainActivity, "gemini_key"))
+            hint = "Gemini API Key (AQ. ya AIza.)"
+            setText(ApiRouter.getKey(this@MainActivity, ApiRouter.KEY_GEMINI))
+        }
+        val claudeInput = EditText(this).apply {
+            hint = "Claude API Key (Optional)"
+            setText(ApiRouter.getKey(this@MainActivity, ApiRouter.KEY_CLAUDE))
         }
         val groqInput = EditText(this).apply {
-            hint = "Groq API Key (Meta Llama)"
-            setText(ApiRouter.getKey(this@MainActivity, "groq_key"))
+            hint = "Groq API Key (Meta Llama - Free)"
+            setText(ApiRouter.getKey(this@MainActivity, ApiRouter.KEY_GROQ))
         }
         val openRouterInput = EditText(this).apply {
             hint = "OpenRouter API Key (Backup)"
-            setText(ApiRouter.getKey(this@MainActivity, "openrouter_key"))
+            setText(ApiRouter.getKey(this@MainActivity, ApiRouter.KEY_OPENROUTER))
+        }
+        val elevenInput = EditText(this).apply {
+            hint = "ElevenLabs API Key (Ultra Realistic Voice)"
+            setText(ApiRouter.getKey(this@MainActivity, ApiRouter.KEY_ELEVENLABS))
         }
 
         layout.addView(geminiInput)
+        layout.addView(claudeInput)
         layout.addView(groqInput)
         layout.addView(openRouterInput)
+        layout.addView(elevenInput)
 
         AlertDialog.Builder(this)
-            .setTitle("API Keys (Local Safe Storage)")
+            .setTitle("API Keys (Ek ya Multiple Daalein)")
             .setView(layout)
             .setPositiveButton("Save") { _, _ ->
                 ApiRouter.saveKeys(
                     this,
                     geminiInput.text.toString(),
+                    claudeInput.text.toString(),
                     groqInput.text.toString(),
-                    openRouterInput.text.toString()
+                    openRouterInput.text.toString(),
+                    elevenInput.text.toString()
                 )
                 statusText.text = "API Keys Saved Locally"
-                Toast.makeText(this, "Keys safely phone mein save ho gayi!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Keys save ho gayi!", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
             .show()
