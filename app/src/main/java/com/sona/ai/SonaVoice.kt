@@ -21,10 +21,10 @@ class SonaVoice(
     private val onDoneSpeaking: () -> Unit = {}
 ) : TextToSpeech.OnInitListener {
 
-    enum class VoiceProfile(val label: String, val elevenVoiceId: String) {
-        SONA("Sona (Realistic Female)", "21m00Tcm4TlvDq8ikWAM"),
-        ULTRON("Ultron (Deep Male)", "pNInz6obpgDQGcFmaJgB"),
-        JARVIS("Jarvis (Smart Male)", "VR6AewLTigWG4xSOukaG")
+    enum class VoiceProfile(val label: String, val elevenVoiceId: String, val openAiVoice: String) {
+        SONA("Sona (Realistic Female)", "21m00Tcm4TlvDq8ikWAM", "nova"),
+        ULTRON("Ultron (Deep Male)", "pNInz6obpgDQGcFmaJgB", "onyx"),
+        JARVIS("Jarvis (Smart Male)", "VR6AewLTigWG4xSOukaG", "echo")
     }
 
     private var tts: TextToSpeech? = null
@@ -71,40 +71,18 @@ class SonaVoice(
             it.locale.language == "hi" && it.locale.country == "IN"
         } ?: emptyList()
 
-        val sortedVoices = hiVoices.sortedByDescending { it.quality }
-
-        val bestFemale: Voice? = sortedVoices.firstOrNull {
-            !it.isNetworkConnectionRequired && (
-                it.name.contains("hia", ignoreCase = true) ||
-                it.name.contains("hif", ignoreCase = true) ||
-                it.name.contains("female", ignoreCase = true)
-            )
-        } ?: sortedVoices.firstOrNull()
-
-        val bestMale: Voice? = sortedVoices.firstOrNull {
-            !it.isNetworkConnectionRequired && (
-                it.name.contains("hib", ignoreCase = true) ||
-                it.name.contains("hid", ignoreCase = true) ||
-                it.name.contains("male", ignoreCase = true)
-            )
-        } ?: sortedVoices.lastOrNull()
+        val sorted = hiVoices.sortedByDescending { it.quality }
+        val bestFemale: Voice? = sorted.firstOrNull {
+            !it.isNetworkConnectionRequired && (it.name.contains("hia", true) || it.name.contains("hif", true) || it.name.contains("female", true))
+        } ?: sorted.firstOrNull()
+        val bestMale: Voice? = sorted.firstOrNull {
+            !it.isNetworkConnectionRequired && (it.name.contains("hib", true) || it.name.contains("hid", true) || it.name.contains("male", true))
+        } ?: sorted.lastOrNull()
 
         when (profile) {
-            VoiceProfile.SONA -> {
-                bestFemale?.let { engine.voice = it }
-                engine.setPitch(1.08f)
-                engine.setSpeechRate(0.95f)
-            }
-            VoiceProfile.ULTRON -> {
-                bestMale?.let { engine.voice = it }
-                engine.setPitch(0.76f)
-                engine.setSpeechRate(0.90f)
-            }
-            VoiceProfile.JARVIS -> {
-                bestMale?.let { engine.voice = it }
-                engine.setPitch(0.96f)
-                engine.setSpeechRate(1.03f)
-            }
+            VoiceProfile.SONA -> { bestFemale?.let { engine.voice = it }; engine.setPitch(1.08f); engine.setSpeechRate(0.95f) }
+            VoiceProfile.ULTRON -> { bestMale?.let { engine.voice = it }; engine.setPitch(0.76f); engine.setSpeechRate(0.90f) }
+            VoiceProfile.JARVIS -> { bestMale?.let { engine.voice = it }; engine.setPitch(0.96f); engine.setSpeechRate(1.03f) }
         }
     }
 
@@ -121,21 +99,29 @@ class SonaVoice(
                 return@Thread
             }
 
+            // 1. ElevenLabs Voice
             val elevenKey = ApiRouter.getKey(context, ApiRouter.KEY_ELEVENLABS)
-            if (elevenKey.isNotEmpty()) {
-                val ok = downloadElevenLabs(cleanText, elevenKey, currentProfile.elevenVoiceId, cachedFile)
-                if (ok) {
+            if (elevenKey.isNotEmpty() && downloadElevenLabs(cleanText, elevenKey, currentProfile.elevenVoiceId, cachedFile)) {
+                playMp3File(cachedFile)
+                return@Thread
+            }
+
+            // 2. OpenAI / ChatGPT Voice
+            val openAiKey = ApiRouter.getKey(context, ApiRouter.KEY_OPENAI)
+            if (openAiKey.startsWith("sk-") && !openAiKey.startsWith("sk-or-") && !openAiKey.startsWith("sk-ant-")) {
+                if (downloadOpenAiTts(cleanText, openAiKey, currentProfile.openAiVoice, cachedFile)) {
                     playMp3File(cachedFile)
                     return@Thread
                 }
             }
 
-            val freeOk = downloadFreeOnlineHindiTts(cleanText, cachedFile)
-            if (freeOk) {
+            // 3. Free Online Hindi MP3
+            if (downloadFreeOnlineHindiTts(cleanText, cachedFile)) {
                 playMp3File(cachedFile)
                 return@Thread
             }
 
+            // 4. Offline Local Hindi Voice
             if (isReady) {
                 applyOfflineProfile(currentProfile)
                 tts?.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, "sona_${System.currentTimeMillis()}")
@@ -145,11 +131,10 @@ class SonaVoice(
 
     private fun downloadElevenLabs(text: String, apiKey: String, voiceId: String, outFile: File): Boolean {
         return try {
-            val url = URL("https://api.elevenlabs.io/v1/text-to-speech/$voiceId")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            val conn = (URL("https://api.elevenlabs.io/v1/text-to-speech/$voiceId").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 8000
-                readTimeout = 15000
+                connectTimeout = 6000
+                readTimeout = 12000
                 setRequestProperty("xi-api-key", apiKey)
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "audio/mpeg")
@@ -161,12 +146,33 @@ class SonaVoice(
             }
             OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
             if (conn.responseCode !in 200..299) return false
-
-            conn.inputStream.use { input ->
-                FileOutputStream(outFile).use { out -> input.copyTo(out) }
-            }
+            conn.inputStream.use { inp -> FileOutputStream(outFile).use { out -> inp.copyTo(out) } }
             true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun downloadOpenAiTts(text: String, apiKey: String, voiceName: String, outFile: File): Boolean {
+        return try {
+            val conn = (URL("https://api.openai.com/v1/audio/speech").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 6000
+                readTimeout = 12000
+                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("Content-Type", "application/json")
+                doOutput = true
+            }
+            val body = JSONObject().apply {
+                put("model", "tts-1")
+                put("input", text.take(400))
+                put("voice", voiceName)
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            if (conn.responseCode !in 200..299) return false
+            conn.inputStream.use { inp -> FileOutputStream(outFile).use { out -> inp.copyTo(out) } }
+            true
+        } catch (_: Exception) {
             false
         }
     }
@@ -174,20 +180,16 @@ class SonaVoice(
     private fun downloadFreeOnlineHindiTts(text: String, outFile: File): Boolean {
         return try {
             val encoded = URLEncoder.encode(text.take(180), "UTF-8")
-            val urlStr = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=hi&q=$encoded"
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            val conn = (URL("https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=hi&q=$encoded").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 6000
                 readTimeout = 10000
                 setRequestProperty("User-Agent", "Mozilla/5.0")
             }
             if (conn.responseCode !in 200..299) return false
-
-            conn.inputStream.use { input ->
-                FileOutputStream(outFile).use { out -> input.copyTo(out) }
-            }
+            conn.inputStream.use { inp -> FileOutputStream(outFile).use { out -> inp.copyTo(out) } }
             true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
@@ -196,17 +198,8 @@ class SonaVoice(
         onStartSpeaking()
         mediaPlayer = MediaPlayer().apply {
             setDataSource(file.absolutePath)
-            setOnCompletionListener {
-                onDoneSpeaking()
-                it.release()
-                mediaPlayer = null
-            }
-            setOnErrorListener { mp, _, _ ->
-                onDoneSpeaking()
-                mp.release()
-                mediaPlayer = null
-                true
-            }
+            setOnCompletionListener { onDoneSpeaking(); it.release(); mediaPlayer = null }
+            setOnErrorListener { mp, _, _ -> onDoneSpeaking(); mp.release(); mediaPlayer = null; true }
             prepare()
             start()
         }
@@ -218,10 +211,7 @@ class SonaVoice(
     }
 
     private fun stopAudio() {
-        try {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
-        } catch (_: Exception) {}
+        try { mediaPlayer?.stop(); mediaPlayer?.release() } catch (_: Exception) {}
         mediaPlayer = null
     }
 
