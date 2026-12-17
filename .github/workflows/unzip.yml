@@ -1,6 +1,7 @@
 name: Unzip Project
 
-on: [workflow_dispatch]
+on:
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -15,12 +16,7 @@ jobs:
       - name: Extract sona.ai.zip
         run: |
           unzip -o sona.ai.zip -d temp_extract
-         - name: Extract sona.ai.zip
-        run: |
-          unzip -o sona.ai.zip -d temp_extract
           rm -rf temp_extract/*/.github
-          cp -rf temp_extract/Sona_AI_v3_2_Final/. .
-          rm -rf temp_extract sona.ai.zip
           cp -rf temp_extract/Sona_AI_v3_2_Final/. .
           rm -rf temp_extract sona.ai.zip
 
