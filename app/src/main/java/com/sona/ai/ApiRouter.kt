@@ -11,10 +11,17 @@ object ApiRouter {
 
     private const val PREF_NAME = "sona_api_keys"
     const val KEY_GEMINI = "gemini_key"
+    const val KEY_OPENAI = "openai_key"
     const val KEY_CLAUDE = "claude_key"
     const val KEY_GROQ = "groq_key"
+    const val KEY_GROK = "grok_key"
     const val KEY_OPENROUTER = "openrouter_key"
     const val KEY_ELEVENLABS = "elevenlabs_key"
+
+    private const val CACHE_GEMINI = "cached_gemini_v4"
+    private const val CACHE_GROQ = "cached_groq_v4"
+    private const val CACHE_GROK = "cached_grok_v4"
+    private const val CACHE_OR = "cached_or_v4"
 
     fun saveKeys(
         context: Context,
@@ -22,21 +29,38 @@ object ApiRouter {
         claude: String,
         groq: String,
         openRouter: String,
-        elevenLabs: String
+        elevenLabs: String,
+        openAi: String = "",
+        grok: String = ""
     ) {
-        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        prefs.edit()
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
             .putString(KEY_GEMINI, gemini.trim())
+            .putString(KEY_OPENAI, openAi.trim())
             .putString(KEY_CLAUDE, claude.trim())
             .putString(KEY_GROQ, groq.trim())
+            .putString(KEY_GROK, grok.trim())
             .putString(KEY_OPENROUTER, openRouter.trim())
             .putString(KEY_ELEVENLABS, elevenLabs.trim())
+            .remove(CACHE_GEMINI)
+            .remove(CACHE_GROQ)
+            .remove(CACHE_GROK)
+            .remove(CACHE_OR)
             .apply()
     }
 
     fun getKey(context: Context, keyName: String): String {
-        val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(keyName, "") ?: ""
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(keyName, "") ?: ""
+    }
+
+    private fun getCached(context: Context, key: String): String {
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(key, "") ?: ""
+    }
+
+    private fun setCached(context: Context, key: String, value: String) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit().putString(key, value).apply()
     }
 
     fun askBrain(
@@ -45,190 +69,238 @@ object ApiRouter {
         agentSystemPrompt: String,
         recentMemories: List<String>
     ): Pair<String, String>? {
-        val geminiKey = getKey(context, KEY_GEMINI)
-        val claudeKey = getKey(context, KEY_CLAUDE)
-        val groqKey = getKey(context, KEY_GROQ)
-        val openRouterKey = getKey(context, KEY_OPENROUTER)
+        val allKeys = listOf(
+            getKey(context, KEY_GEMINI),
+            getKey(context, KEY_OPENAI),
+            getKey(context, KEY_GROQ),
+            getKey(context, KEY_GROK),
+            getKey(context, KEY_OPENROUTER),
+            getKey(context, KEY_CLAUDE)
+        ).filter { it.isNotBlank() }.distinct()
+
+        if (allKeys.isEmpty()) return null
 
         val memoryContext = if (recentMemories.isNotEmpty()) {
-            "Past memories:\n" + recentMemories.joinToString("\n") { "- $it" }
+            "Past memories:\n" + recentMemories.take(6).joinToString("\n") { "- $it" }
         } else {
-            "No past memories yet."
+            ""
         }
 
-        val fullPrompt = "$agentSystemPrompt\n\n$memoryContext\n\nUser: $userMessage\nSona:"
+        val sysPrompt = "$agentSystemPrompt\n$memoryContext".trim()
+        val fullPrompt = "$sysPrompt\n\nUser: $userMessage\nSona:"
         val errors = mutableListOf<String>()
 
-        if (geminiKey.isNotEmpty()) {
-            val res = callGeminiAuto(geminiKey, fullPrompt)
-            if (res.first != null) return Pair(res.first!!, "Gemini (${res.second})")
-            errors.add("Gemini: ${res.second}")
+        for (key in allKeys) {
+            val res: Pair<String?, String?> = when {
+                // Gemini (AQ. ya AIza)
+                key.startsWith("AQ.") || key.startsWith("AIza") -> {
+                    val r = callGeminiAuto(context, key, fullPrompt)
+                    if (r.first != null) return Pair(r.first!!, "Gemini (${r.second})")
+                    Pair(null, "Gemini: ${r.second}")
+                }
+                // Groq (gsk_)
+                key.startsWith("gsk_") -> {
+                    val r = callOpenAiAuto(context, "https://api.groq.com/openai/v1", key, CACHE_GROQ, sysPrompt, userMessage)
+                    if (r.first != null) return Pair(r.first!!, "Groq (${r.second})")
+                    Pair(null, "Groq: ${r.second}")
+                }
+                // Grok / xAI (xai-)
+                key.startsWith("xai-") -> {
+                    val r = callOpenAiAuto(context, "https://api.x.ai/v1", key, CACHE_GROK, sysPrompt, userMessage)
+                    if (r.first != null) return Pair(r.first!!, "Grok (${r.second})")
+                    Pair(null, "Grok: ${r.second}")
+                }
+                // OpenRouter (sk-or-)
+                key.startsWith("sk-or-") -> {
+                    val r = callOpenRouterAuto(context, key, sysPrompt, userMessage)
+                    if (r.first != null) return Pair(r.first!!, "OpenRouter (${r.second})")
+                    Pair(null, "OpenRouter: ${r.second}")
+                }
+                // Claude (sk-ant-)
+                key.startsWith("sk-ant-") -> {
+                    val r = callClaudeAuto(key, sysPrompt, userMessage)
+                    if (r.first != null) return Pair(r.first!!, "Claude (${r.second})")
+                    Pair(null, "Claude: ${r.second}")
+                }
+                // OpenAI / ChatGPT (sk- ya sk-proj-)
+                key.startsWith("sk-") -> {
+                    val r = callOpenAiAuto(context, "https://api.openai.com/v1", key, "cached_openai_v4", sysPrompt, userMessage)
+                    if (r.first != null) return Pair(r.first!!, "ChatGPT (${r.second})")
+                    Pair(null, "OpenAI: ${r.second}")
+                }
+                else -> Pair(null, "Unknown key format")
+            }
+            if (res.second != null) errors.add(res.second!!)
         }
 
-        if (groqKey.isNotEmpty()) {
-            val res = callGroqAuto(groqKey, "$agentSystemPrompt\n$memoryContext", userMessage)
-            if (res.first != null) return Pair(res.first!!, "Groq (${res.second})")
-            errors.add("Groq: ${res.second}")
-        }
-
-        if (openRouterKey.isNotEmpty()) {
-            val res = callOpenRouterAuto(openRouterKey, "$agentSystemPrompt\n$memoryContext", userMessage)
-            if (res.first != null) return Pair(res.first!!, "OpenRouter (${res.second})")
-            errors.add("OpenRouter: ${res.second}")
-        }
-
-        if (claudeKey.isNotEmpty()) {
-            val res = callClaudeAuto(claudeKey, "$agentSystemPrompt\n$memoryContext", userMessage)
-            if (res.first != null) return Pair(res.first!!, "Claude (${res.second})")
-            errors.add("Claude: ${res.second}")
-        }
-
-        if (errors.isNotEmpty()) {
-            return Pair("API Error → ${errors.joinToString(" | ")}", "API Error")
-        }
-
-        return null
+        return Pair("API Error → ${errors.joinToString(" | ")}", "API Error")
     }
 
-    private fun callGeminiAuto(apiKey: String, prompt: String): Pair<String?, String?> {
+    private fun isChatGeminiModel(name: String): Boolean {
+        val lower = name.lowercase()
+        val blocked = listOf(
+            "transcribe", "audio", "tts", "live", "embedding",
+            "imagen", "veo", "aqa", "thinking", "vision-only", "whisper"
+        )
+        return lower.startsWith("gemini") && blocked.none { lower.contains(it) }
+    }
+
+    private fun callGeminiAuto(context: Context, apiKey: String, prompt: String): Pair<String?, String?> {
         return try {
-            val listUrl = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey")
-            val listConn = (listUrl.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8000
-                readTimeout = 8000
-                setRequestProperty("x-goog-api-key", apiKey)
+            val cached = getCached(context, CACHE_GEMINI)
+            if (cached.isNotEmpty() && isChatGeminiModel(cached)) {
+                val quick = postGemini(apiKey, cached, prompt)
+                if (quick.first != null) return quick
             }
 
+            val listConn = (URL("https://generativelanguage.googleapis.com/v1beta/models?key=$apiKey").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 6000
+                setRequestProperty("x-goog-api-key", apiKey)
+            }
             if (listConn.responseCode !in 200..299) {
-                val err = listConn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
-                return Pair(null, "List HTTP ${listConn.responseCode}: ${err.take(100)}")
+                return Pair(null, "List HTTP ${listConn.responseCode}")
             }
 
             val listResp = listConn.inputStream.bufferedReader().use { it.readText() }
-            val modelsArr = JSONObject(listResp).optJSONArray("models")
-                ?: return Pair(null, "No models list returned")
+            val arr = JSONObject(listResp).optJSONArray("models") ?: return Pair(null, "No models list")
 
-            val activeModels = mutableListOf<String>()
-            for (i in 0 until modelsArr.length()) {
-                val m = modelsArr.getJSONObject(i)
+            val active = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val m = arr.getJSONObject(i)
                 val name = m.optString("name", "").removePrefix("models/")
                 val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
-                if (name.startsWith("gemini") &&
-                    methods.contains("generateContent") &&
-                    !name.contains("embedding") &&
-                    !name.contains("imagen") &&
-                    !name.contains("veo")
-                ) {
-                    activeModels.add(name)
+                if (methods.contains("generateContent") && isChatGeminiModel(name)) {
+                    active.add(name)
                 }
             }
+            if (active.isEmpty()) return Pair(null, "No chat Gemini model found")
 
-            if (activeModels.isEmpty()) return Pair(null, "No active Gemini text model")
+            // Auto aur latest models ko sabse pehle rakho (zero flash hardcoding)
+            val sorted = active.sortedWith(
+                compareByDescending<String> { it.lowercase().contains("auto") }
+                    .thenByDescending { it.lowercase().contains("latest") }
+                    .thenByDescending { it }
+            )
 
-            val sorted = activeModels.sortedByDescending { it }
             var lastErr = "All Gemini models failed"
-
-            for (model in sorted.take(6)) {
-                try {
-                    val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
-                    val conn = (url.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 9000
-                        readTimeout = 15000
-                        setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("x-goog-api-key", apiKey)
-                        doOutput = true
-                    }
-
-                    val body = JSONObject().apply {
-                        put("contents", JSONArray().apply {
-                            put(JSONObject().apply {
-                                put("parts", JSONArray().apply {
-                                    put(JSONObject().apply { put("text", prompt) })
-                                })
-                            })
-                        })
-                    }
-
-                    OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
-                    if (conn.responseCode in 200..299) {
-                        val resp = conn.inputStream.bufferedReader().use { it.readText() }
-                        val text = JSONObject(resp)
-                            .getJSONArray("candidates")
-                            .getJSONObject(0)
-                            .getJSONObject("content")
-                            .getJSONArray("parts")
-                            .getJSONObject(0)
-                            .getString("text").trim()
-                        return Pair(text, model)
-                    } else {
-                        val err = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
-                        lastErr = "$model HTTP ${conn.responseCode}: ${err.take(90)}"
-                    }
-                } catch (e: Exception) {
-                    lastErr = "$model: ${e.message ?: e.javaClass.simpleName}"
+            for (model in sorted.take(4)) {
+                val r = postGemini(apiKey, model, prompt)
+                if (r.first != null) {
+                    setCached(context, CACHE_GEMINI, model)
+                    return r
                 }
+                lastErr = r.second ?: "Error"
             }
             Pair(null, lastErr)
         } catch (e: Exception) {
-            Pair(null, e.message ?: e.javaClass.simpleName)
+            Pair(null, e.message ?: "Timeout")
         }
     }
 
-    private fun callGroqAuto(apiKey: String, systemPrompt: String, userMessage: String): Pair<String?, String?> {
+    private fun postGemini(apiKey: String, model: String, prompt: String): Pair<String?, String?> {
         return try {
-            val models = fetchOpenAiModelIds(
-                "https://api.groq.com/openai/v1/models",
-                apiKey
-            ).filter {
-                !it.contains("whisper") && !it.contains("tts") && !it.contains("guard") && !it.contains("embed")
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 6000
+                readTimeout = 10000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("x-goog-api-key", apiKey)
+                doOutput = true
             }
-
-            if (models.isEmpty()) return Pair(null, "No active Groq chat models")
-
-            var lastErr = "Groq failed"
-            for (model in models.take(5)) {
-                val res = callOpenAiCompatible(
-                    endpoint = "https://api.groq.com/openai/v1/chat/completions",
-                    apiKey = apiKey,
-                    model = model,
-                    systemPrompt = systemPrompt,
-                    userMessage = userMessage
-                )
-                if (res.first != null) return res
-                lastErr = res.second ?: "Error"
+            val body = JSONObject().apply {
+                put("contents", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("parts", JSONArray().apply {
+                            put(JSONObject().apply { put("text", prompt) })
+                        })
+                    })
+                })
             }
-            Pair(null, lastErr)
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            if (conn.responseCode in 200..299) {
+                val resp = conn.inputStream.bufferedReader().use { it.readText() }
+                val text = JSONObject(resp)
+                    .getJSONArray("candidates")
+                    .getJSONObject(0)
+                    .getJSONObject("content")
+                    .getJSONArray("parts")
+                    .getJSONObject(0)
+                    .getString("text").trim()
+                Pair(text, model)
+            } else {
+                val err = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                Pair(null, "$model HTTP ${conn.responseCode}: ${err.take(80)}")
+            }
         } catch (e: Exception) {
-            Pair(null, e.message ?: e.javaClass.simpleName)
+            Pair(null, "$model: ${e.message ?: "Timeout"}")
         }
     }
 
-    private fun callOpenRouterAuto(apiKey: String, systemPrompt: String, userMessage: String): Pair<String?, String?> {
+    private fun callOpenAiAuto(
+        context: Context,
+        baseUrl: String,
+        apiKey: String,
+        cacheKey: String,
+        systemPrompt: String,
+        userMessage: String
+    ): Pair<String?, String?> {
         return try {
-            val freeModels = fetchOpenAiModelIds(
-                "https://openrouter.ai/api/v1/models",
-                apiKey
-            ).filter { it.endsWith(":free") }
+            val chatUrl = "$baseUrl/chat/completions"
+            val cached = getCached(context, cacheKey)
+            if (cached.isNotEmpty()) {
+                val quick = callOpenAiCompatible(chatUrl, apiKey, cached, systemPrompt, userMessage)
+                if (quick.first != null) return quick
+            }
 
-            if (freeModels.isEmpty()) return Pair(null, "No active OpenRouter free models")
+            val models = fetchModelIds("$baseUrl/models", apiKey).filter {
+                val l = it.lowercase()
+                !l.contains("whisper") && !l.contains("tts") && !l.contains("embed") &&
+                    !l.contains("guard") && !l.contains("transcribe") && !l.contains("dall-e")
+            }
+            if (models.isEmpty()) return Pair(null, "No active chat models")
 
-            var lastErr = "OpenRouter failed"
-            for (model in freeModels.take(5)) {
-                val res = callOpenAiCompatible(
-                    endpoint = "https://openrouter.ai/api/v1/chat/completions",
-                    apiKey = apiKey,
-                    model = model,
-                    systemPrompt = systemPrompt,
-                    userMessage = userMessage
-                )
-                if (res.first != null) return res
-                lastErr = res.second ?: "Error"
+            var lastErr = "Failed"
+            for (m in models.take(3)) {
+                val r = callOpenAiCompatible(chatUrl, apiKey, m, systemPrompt, userMessage)
+                if (r.first != null) {
+                    setCached(context, cacheKey, m)
+                    return r
+                }
+                lastErr = r.second ?: "Error"
             }
             Pair(null, lastErr)
         } catch (e: Exception) {
-            Pair(null, e.message ?: e.javaClass.simpleName)
+            Pair(null, e.message ?: "Timeout")
+        }
+    }
+
+    private fun callOpenRouterAuto(context: Context, apiKey: String, systemPrompt: String, userMessage: String): Pair<String?, String?> {
+        return try {
+            val chatUrl = "https://openrouter.ai/api/v1/chat/completions"
+            val cached = getCached(context, CACHE_OR)
+            if (cached.isNotEmpty()) {
+                val quick = callOpenAiCompatible(chatUrl, apiKey, cached, systemPrompt, userMessage)
+                if (quick.first != null) return quick
+            }
+
+            val free = fetchModelIds("https://openrouter.ai/api/v1/models", apiKey).filter { it.endsWith(":free") }
+            if (free.isEmpty()) return Pair(null, "No free models")
+
+            var lastErr = "Failed"
+            for (m in free.take(3)) {
+                val r = callOpenAiCompatible(chatUrl, apiKey, m, systemPrompt, userMessage)
+                if (r.first != null) {
+                    setCached(context, CACHE_OR, m)
+                    return r
+                }
+                lastErr = r.second ?: "Error"
+            }
+            Pair(null, lastErr)
+        } catch (e: Exception) {
+            Pair(null, e.message ?: "Timeout")
         }
     }
 
@@ -236,8 +308,8 @@ object ApiRouter {
         return try {
             val listConn = (URL("https://api.anthropic.com/v1/models").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 8000
-                readTimeout = 8000
+                connectTimeout = 5000
+                readTimeout = 6000
                 setRequestProperty("x-api-key", apiKey)
                 setRequestProperty("anthropic-version", "2023-06-01")
             }
@@ -253,61 +325,51 @@ object ApiRouter {
                     }
                 }
             }
-
             if (models.isEmpty()) return Pair(null, "No active Claude models")
 
             var lastErr = "Claude failed"
-            for (model in models.take(4)) {
+            for (model in models.take(3)) {
                 try {
                     val conn = (URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
-                        connectTimeout = 9000
-                        readTimeout = 15000
+                        connectTimeout = 6000
+                        readTimeout = 10000
                         setRequestProperty("Content-Type", "application/json")
                         setRequestProperty("x-api-key", apiKey)
                         setRequestProperty("anthropic-version", "2023-06-01")
                         doOutput = true
                     }
-
                     val body = JSONObject().apply {
                         put("model", model)
-                        put("max_tokens", 350)
+                        put("max_tokens", 300)
                         put("system", systemPrompt)
                         put("messages", JSONArray().apply {
-                            put(JSONObject().apply {
-                                put("role", "user")
-                                put("content", userMessage)
-                            })
+                            put(JSONObject().apply { put("role", "user"); put("content", userMessage) })
                         })
                     }
-
                     OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
                     if (conn.responseCode in 200..299) {
                         val resp = conn.inputStream.bufferedReader().use { it.readText() }
-                        val text = JSONObject(resp)
-                            .getJSONArray("content")
-                            .getJSONObject(0)
-                            .getString("text").trim()
+                        val text = JSONObject(resp).getJSONArray("content").getJSONObject(0).getString("text").trim()
                         return Pair(text, model)
                     } else {
-                        val err = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
-                        lastErr = "$model HTTP ${conn.responseCode}: ${err.take(90)}"
+                        lastErr = "$model HTTP ${conn.responseCode}"
                     }
                 } catch (e: Exception) {
-                    lastErr = e.message ?: e.javaClass.simpleName
+                    lastErr = e.message ?: "Timeout"
                 }
             }
             Pair(null, lastErr)
         } catch (e: Exception) {
-            Pair(null, e.message ?: e.javaClass.simpleName)
+            Pair(null, e.message ?: "Timeout")
         }
     }
 
-    private fun fetchOpenAiModelIds(endpoint: String, apiKey: String): List<String> {
+    private fun fetchModelIds(endpoint: String, apiKey: String): List<String> {
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 8000
-            readTimeout = 8000
+            connectTimeout = 5000
+            readTimeout = 6000
             setRequestProperty("Authorization", "Bearer $apiKey")
         }
         if (conn.responseCode !in 200..299) return emptyList()
@@ -331,42 +393,29 @@ object ApiRouter {
         return try {
             val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 9000
-                readTimeout = 15000
+                connectTimeout = 6000
+                readTimeout = 10000
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Authorization", "Bearer $apiKey")
                 doOutput = true
             }
-
             val body = JSONObject().apply {
                 put("model", model)
                 put("messages", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("role", "system")
-                        put("content", systemPrompt)
-                    })
-                    put(JSONObject().apply {
-                        put("role", "user")
-                        put("content", userMessage)
-                    })
+                    put(JSONObject().apply { put("role", "system"); put("content", systemPrompt) })
+                    put(JSONObject().apply { put("role", "user"); put("content", userMessage) })
                 })
             }
-
             OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
             if (conn.responseCode in 200..299) {
                 val resp = conn.inputStream.bufferedReader().use { it.readText() }
-                val text = JSONObject(resp)
-                    .getJSONArray("choices")
-                    .getJSONObject(0)
-                    .getJSONObject("message")
-                    .getString("content").trim()
+                val text = JSONObject(resp).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
                 Pair(text, model)
             } else {
-                val err = conn.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
-                Pair(null, "$model HTTP ${conn.responseCode}: ${err.take(90)}")
+                Pair(null, "$model HTTP ${conn.responseCode}")
             }
         } catch (e: Exception) {
-            Pair(null, e.message ?: e.javaClass.simpleName)
+            Pair(null, e.message ?: "Timeout")
         }
     }
 }
