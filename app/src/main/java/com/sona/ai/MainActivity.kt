@@ -216,8 +216,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showMemoryDialog() {
         val facts = memoryDb.getRecentFacts(20)
-        val text = if (facts.isEmpty()) "Abhi koi memory save nahi hai." else facts.joinToString("
-• ", prefix = "• ")
+            val text = if (facts.isEmpty()) "Abhi koi memory saved nahi hai" else facts.joinToString("\n• ", prefix = "• ")
+
         AlertDialog.Builder(this)
             .setTitle("Sona Memory Vault")
             .setMessage(text)
